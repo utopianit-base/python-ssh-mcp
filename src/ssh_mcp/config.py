@@ -28,6 +28,20 @@ class Settings(BaseSettings):
     SSH_DEFAULT_USER: str = "root"
     SSH_DEFAULT_KEY: Path | None = None
     SSH_HOSTS_FILE: Path | None = Path("hosts.toml")
+
+    # Pull the host registry from MetaMCP instead of reading SSH_HOSTS_FILE.
+    # Unset = file mode, exactly as before. When set, every successful fetch is
+    # written to SSH_REGISTRY_CACHE and a failed fetch falls back to it, so a
+    # MetaMCP outage cannot take the fleet out of reach. See registry.py.
+    SSH_REGISTRY_URL: str | None = None
+    # Same idea for known_hosts: MetaMCP records which host keys an operator
+    # accepted, and serves them here. Unset = whatever is already at
+    # SSH_KNOWN_HOSTS, as before. Shares SSH_REGISTRY_TOKEN: it is the same
+    # endpoint family on the same control plane.
+    SSH_KNOWN_HOSTS_URL: str | None = None
+    SSH_REGISTRY_TOKEN: str | None = None
+    SSH_REGISTRY_CACHE: Path | None = Path("/tmp/ssh-mcp-registry.toml")  # noqa: S108
+    SSH_REGISTRY_TIMEOUT: float = 10.0
     ALLOW_PASSWORD_AUTH: bool = False
     SSH_SKILLS_DIR: Path | None = Path("skills")
 

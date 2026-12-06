@@ -4,6 +4,16 @@ All notable changes to **python-ssh-mcp** are documented here. The format follow
 
 ## [Unreleased]
 
+### Added
+
+- **Control-plane registry.** `SSH_REGISTRY_URL` makes the engine fetch `hosts.toml` from MetaMCP instead of reading `SSH_HOSTS_FILE`, so a host added in MetaMCP's admin UI is reachable without anyone touching the container filesystem. Every successful fetch is written to `SSH_REGISTRY_CACHE` and a failed fetch falls back to it: a control-plane outage must not become an SSH outage. Unset leaves the file-based path exactly as it was. `ssh_host_reload` re-fetches.
+- **`SSH_KNOWN_HOSTS_URL`.** The same treatment for `known_hosts`, rendered by MetaMCP from the host keys an operator actually accepted. Strict host key checking means a host whose key never reached the engine cannot be connected to at all, and the acceptance was previously recorded in MetaMCP and delivered nowhere. A failed fetch leaves the existing file untouched rather than replacing it with nothing, which would read as a key mismatch on every host at once.
+- **`ssh_host_keyscan`** (read tier): report the host key a target presents, without trusting it. Takes a raw hostname rather than an alias, because it is what you run *before* a host is usable — strict checking makes an unknown host refuse every other tool. No credentials are involved: the key is offered before authentication. Nothing is trusted as a result; acceptance stays a deliberate decision recorded in MetaMCP.
+
+### Security
+
+- `SSH_REGISTRY_URL` and `SSH_KNOWN_HOSTS_URL` are restricted to `http`/`https`. `urllib` will open `file:` and `ftp:` URLs, so a typo'd or tampered setting could otherwise have made the engine read its host registry out of a local file.
+
 ## [1.5.2] -- 2026-06-02
 
 ### Changed

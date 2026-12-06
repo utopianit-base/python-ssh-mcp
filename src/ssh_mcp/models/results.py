@@ -511,6 +511,37 @@ class HostListResult(BaseModel):
     count: int
 
 
+class HostKeyScanEntry(BaseModel):
+    """One host key a target presented during a scan."""
+
+    model_config = _RESULT_MODEL_CONFIG
+
+    key_type: str  # ssh-ed25519, ecdsa-sha2-nistp256, ssh-rsa
+    public_key: str  # "<type> <base64>", as it would appear in known_hosts
+    fingerprint: str  # SHA256:... , for the operator to compare out of band
+
+
+class HostKeyScanResult(BaseModel):
+    """Result of scanning a target for its host keys, before trusting it.
+
+    This is the one operation that deliberately does NOT verify the host key:
+    it exists to discover what key a host presents so an operator can accept
+    it. Nothing is trusted as a result of a scan — acceptance is recorded in
+    MetaMCP and comes back through known_hosts.
+    """
+
+    model_config = _RESULT_MODEL_CONFIG
+
+    hostname: str
+    port: int
+    reachable: bool
+    keys: list[HostKeyScanEntry] = []
+    # True when every scanned key already matches the engine's known_hosts, so
+    # a UI can say "already trusted" rather than prompting again.
+    already_known: bool = False
+    error: str | None = None
+
+
 class HostReloadResult(BaseModel):
     """Result of an in-place reload of hosts.toml into the running server."""
 

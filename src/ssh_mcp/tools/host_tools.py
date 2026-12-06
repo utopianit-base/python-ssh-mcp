@@ -31,6 +31,8 @@ from ..models.results import (
     DiskUsageResult,
     HostAlertsResult,
     HostInfoResult,
+    HostKeyScanEntry,
+    HostKeyScanResult,
     HostListEntry,
     HostListResult,
     HostNetworkResult,
@@ -42,6 +44,7 @@ from ..models.results import (
     ProcessListResult,
     UserInfoResult,
 )
+from ..registry import refresh_known_hosts, resolve_hosts_path
 from ..services.alerts import evaluate
 from ..services.audit import audited
 from ..services.host_notes import either_notes_present, read_sidecar, try_resolve_sidecar_path
@@ -492,6 +495,76 @@ async def ssh_host_list(ctx: Context) -> HostListResult:
     return HostListResult(hosts=entries, count=len(entries))
 
 
+@mcp_server.tool(tags={"safe", "read", "group:host"}, version="1.0")
+@audited(tier="read")
+async def ssh_host_keyscan(
+    hostname: str,
+    ctx: Context,
+    port: int = 22,
+    timeout: float = 10.0,
+) -> HostKeyScanResult:
+    """Discover the host keys a target presents, WITHOUT trusting them.
+
+    The one operation here that deliberately skips host key verification, and
+    it is why it takes a raw hostname rather than an alias: it is what you run
+    *before* a host can be connected to at all. Strict checking means an
+    unknown host refuses every other tool, so without this there is no
+    in-product way to learn which key to accept — the operator had to run
+    ssh-keyscan by hand.
+
+    Nothing is trusted as a result. The keys are reported for a human to
+    compare out of band and accept in MetaMCP, which records who accepted which
+    fingerprint and serves it back as known_hosts. Accepting here instead would
+    turn a deliberate trust decision into a side effect of a read.
+    """
+    import asyncssh
+
+    result = HostKeyScanResult(hostname=hostname, port=port, reachable=False)
+
+    try:
+        # No credentials are involved: the host key is presented during the
+        # transport handshake, before authentication, so a scan needs no key
+        # and no password. Nothing about the pool or any other tool's
+        # verification is affected.
+        keys = await asyncio.wait_for(
+            asyncssh.get_server_host_key(host=hostname, port=port),
+            timeout=timeout,
+        )
+    except TimeoutError:
+        result.error = f"timed out after {timeout:g}s"
+        return result
+    except (OSError, asyncssh.Error) as exc:
+        result.error = f"{type(exc).__name__}: {exc}"
+        return result
+
+    result.reachable = True
+
+    # asyncssh reports the key for the algorithm it negotiated, not every key
+    # the host holds. That is the honest answer to "what would I be trusting if
+    # I connected right now", which is the question being asked.
+    presented = keys if isinstance(keys, list) else [keys]
+    for key in presented:
+        if key is None:
+            continue
+        algorithm = key.get_algorithm()
+        if isinstance(algorithm, bytes | bytearray):
+            algorithm = algorithm.decode(errors="replace")
+        result.keys.append(
+            HostKeyScanEntry(
+                key_type=str(algorithm),
+                public_key=key.export_public_key("openssh").decode().strip(),
+                fingerprint=key.get_fingerprint(),
+            )
+        )
+
+    kh = known_hosts_from(ctx)
+    known = kh.fingerprint_for(hostname, port)
+    result.already_known = bool(
+        known and any(entry.fingerprint == known for entry in result.keys)
+    )
+    return result
+
+
 @mcp_server.tool(tags={"low-access", "group:host"}, version="1.0")
 @audited(tier="low-access")
 async def ssh_host_reload(ctx: Context) -> HostReloadResult:
@@ -520,8 +593,13 @@ async def ssh_host_reload(ctx: Context) -> HostReloadResult:
     settings = settings_from(ctx)
 
     # Validate-then-swap: load_hosts must succeed before we touch the live dict.
+    # When SSH_REGISTRY_URL is set this also re-fetches from MetaMCP, which is
+    # what makes "I added a host in the UI" reachable without a restart.
+    hosts_path = resolve_hosts_path(settings)
+    # A reload is also how a newly accepted host key arrives, so refresh both.
+    refresh_known_hosts(settings)
     try:
-        new_hosts = load_hosts(settings.SSH_HOSTS_FILE, settings)
+        new_hosts = load_hosts(hosts_path, settings)
     except Exception as exc:
         raise ValueError(f"hosts reload failed: {exc}") from exc
 
@@ -542,7 +620,7 @@ async def ssh_host_reload(ctx: Context) -> HostReloadResult:
     hosts.clear()
     hosts.update(new_hosts)
 
-    source = str(settings.SSH_HOSTS_FILE) if settings.SSH_HOSTS_FILE is not None else "<none>"
+    source = str(hosts_path) if hosts_path is not None else "<none>"
     return HostReloadResult(
         loaded=len(new_hosts),
         source=source,

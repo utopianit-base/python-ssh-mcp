@@ -520,6 +520,26 @@ When a target rotates its host key, you'll get `HostKeyMismatch`:
 
 ```bash
 SSH_KNOWN_HOSTS=/etc/ssh-mcp/known_hosts
+
+# --- Control-plane registry (optional) -------------------------------------
+# Fetch the host registry from MetaMCP instead of reading SSH_HOSTS_FILE.
+# Unset = file mode, exactly as before.
+#
+# SSH_REGISTRY_URL        where to GET hosts.toml from
+# SSH_KNOWN_HOSTS_URL     where to GET known_hosts from; written to
+#                         SSH_KNOWN_HOSTS, which must therefore be writable
+# SSH_REGISTRY_TOKEN      bearer for both (MetaMCP's SSH_CONFIG_TOKEN)
+# SSH_REGISTRY_CACHE      last-known-good registry; used when a fetch fails
+# SSH_REGISTRY_TIMEOUT    seconds, default 10
+#
+# Both URLs must be http or https. A failed fetch degrades to the cache (or,
+# for known_hosts, to whatever is already on disk) and logs a warning: the
+# engine must not lose its registry because the control plane restarted.
+SSH_REGISTRY_URL=http://metamcp:12008/service/ssh-config/hosts.toml
+SSH_KNOWN_HOSTS_URL=http://metamcp:12008/service/ssh-config/known_hosts
+SSH_REGISTRY_TOKEN=<same value as MetaMCP's SSH_CONFIG_TOKEN>
+SSH_REGISTRY_CACHE=/cache/registry.toml
+SSH_REGISTRY_TIMEOUT=10
 ```
 
 If the file is missing, the server still starts but **every host will report as unknown** until the file exists and contains valid entries.

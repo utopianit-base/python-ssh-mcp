@@ -10,6 +10,7 @@ from fastmcp.server.transforms import Visibility
 
 from .config import settings
 from .hosts import load_hosts, merged_host_allowlist
+from .registry import refresh_known_hosts, resolve_hosts_path
 from .services.hooks import HookContext, HookEvent, HookRegistry, load_external_hooks
 from .services.shell_sessions import SessionRegistry
 from .ssh.known_hosts import KnownHosts
@@ -224,12 +225,20 @@ async def ssh_lifespan(server: Any) -> AsyncIterator[dict[str, Any]]:
         # we'd get duplicate lines.
         pkg_logger.propagate = False
 
-    hosts = load_hosts(settings.SSH_HOSTS_FILE, settings)
+    # resolve_hosts_path() returns SSH_HOSTS_FILE unchanged unless
+    # SSH_REGISTRY_URL is set, in which case it fetches from MetaMCP and
+    # returns the cache it just wrote. It never raises: a registry problem
+    # degrades to the file, because starting stale beats not starting.
+    hosts_path = resolve_hosts_path(settings)
+    # Before the host keys are needed: a registry naming a host whose key is
+    # not trusted yet is a host that cannot be connected to.
+    refresh_known_hosts(settings)
+    hosts = load_hosts(hosts_path, settings)
     allowlist = merged_host_allowlist(hosts, settings)
 
     logger.info(
         "ssh-mcp starting: hosts_file=%s named_hosts=%d allowlisted=%d " "low=%s dangerous=%s sudo=%s",
-        settings.SSH_HOSTS_FILE,
+        hosts_path,
         len(hosts),
         len(allowlist),
         settings.ALLOW_LOW_ACCESS_TOOLS,
